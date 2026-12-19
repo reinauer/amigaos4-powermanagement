@@ -1,0 +1,73 @@
+Short:        MPC7447A/G4 NAP idle, DFS2 & MAX6642 thermal watchdog
+Author:       stefan.reinauer@coreboot.org (Stefan Reinauer)
+Uploader:     stefan.reinauer@coreboot.org (Stefan Reinauer)
+Type:         util/sys
+Version:      [VERSION]
+Requires:     AmigaOS 4.1 Final Edition, PowerPC G4 (e.g. Mac mini G4)
+Architecture: ppc-amigaos
+
+amigaos4-powermanagement (PowerMgr) for AmigaOS 4
+=================================================
+
+PowerMgr provides MPC74xx CPU NAP idle power management, MPC7447A
+Dynamic Frequency Switching (HID1[DFS2]), and Maxim MAX6642 thermal
+monitoring and watchdog protection for AmigaOS 4.1 Final Edition on
+Apple Mac mini G4 and compatible PowerPC G4 hardware.
+
+On a Mac mini G4 running stock AmigaOS 4.1 FE, idle.task busy-spins
+and HID0[NAP] is disabled (MPC7447A ignores HID0[DOZE]), causing the
+chassis to overheat, spin the fan continuously, and eventually trip
+thermal shutdown. PowerMgr enables hardware NAP mode while idle,
+cutting idle Mac mini G4 temperatures by over 20 C (72 C -> 50 C) at
+full 1.33 GHz clock speed.
+
+
+Archive Contents
+----------------
+
+- C/PowerMgr
+  Native AmigaOS 4 PowerPC daemon and Shell control utility.
+
+- README.md
+  Full technical documentation and measured temperature benchmarks.
+
+- LICENSE
+  GNU General Public License v2.0 or later.
+
+
+Installation
+------------
+
+1. Copy C/PowerMgr to C:PowerMgr.
+
+2. Add to S:User-Startup:
+
+       ;BEGIN PowerMgr
+       If EXISTS C:PowerMgr
+         Run >NIL: C:PowerMgr QUIET
+       EndIf
+       ;END PowerMgr
+
+3. Check live status and temperatures from Shell:
+
+       PowerMgr STATUS
+       PowerMgr TEMP
+
+
+CLI Usage
+---------
+
+PowerMgr [STATUS] [TEMP] [DAEMON] [NAP=ON|OFF] [SPEED=HIGH|AUTO|LOW]
+         [THROTTLE=ON|OFF] [WARN=<C>] [CRIT=<C>] [INTERVAL=<secs>]
+         [QUIET] [QUIT]
+
+Run "PowerMgr QUIT" (or Ctrl-C) to stop the daemon cleanly and
+restore the original HID0, HID1, and ICTC registers.
+
+
+Source Code
+-----------
+
+Project source and issue tracker:
+
+       https://github.com/reinauer/amigaos4-powermanagement

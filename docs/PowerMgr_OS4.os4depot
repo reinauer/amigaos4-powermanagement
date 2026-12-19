@@ -1,0 +1,33 @@
+name: PowerMgr
+description: MPC7447A/G4 NAP idle, DFS2 scaling & MAX6642 thermal watchdog
+version: [VERSION]
+author: Stefan Reinauer
+submitter: Stefan Reinauer
+email: stefan.reinauer@coreboot.org
+url: https://github.com/reinauer/amigaos4-powermanagement
+category: utility/hardware
+requirements: AmigaOS 4.1 Final Edition, PowerPC G4 (e.g. Mac mini G4)
+license: GPL
+minosversion: 4.1
+distribute: yes
+passphrase: [PASSPHRASE]
+hend:
+amigaos4-powermanagement (PowerMgr) provides PowerPC G4 CPU power
+management, Dynamic Frequency Switching (HID1[DFS2]), and MAX6642
+thermal monitoring/protection for AmigaOS 4.1 Final Edition on Apple
+Mac mini G4 (PowerMac10,1 / 10,2) and compatible G4 systems.
+
+On a Mac mini G4, stock AmigaOS 4 leaves HID0[DOZE]=1, HID0[NAP]=0
+and spins in idle.task without asserting MSR[POW]. Because the
+MPC7447A does not implement DOZE mode, the CPU stays at full active
+power even when idle, driving the MAX6642 past its 70 C hardware
+alarm and triggering high fan speeds or thermal shutdown.
+
+PowerMgr runs a lightweight priority -127 NAP idle worker together
+with a thermal watchdog that polls the MAX6642 over Apple PMU I2C,
+dropping idle temperatures on a Mac mini G4 by over 20 C while
+protecting against overheating with automatic DFS2 half-clock and
+ICTC throttling.
+
+Source code and release notes:
+https://github.com/reinauer/amigaos4-powermanagement/releases

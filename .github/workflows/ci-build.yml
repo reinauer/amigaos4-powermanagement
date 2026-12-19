@@ -1,0 +1,53 @@
+name: amigaos4-powermanagement CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  host-tests:
+    name: Host unit tests and release checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and run host unit tests
+        run: make test
+
+      - name: Check OS4Depot publishing without uploading
+        run: python3 tests/ci/test_os4depot_release.py
+
+  build-amigaos4:
+    name: Build AmigaOS 4 PowerMgr and archive
+    runs-on: ubuntu-latest
+    container: stefanreinauer/amiga-gcc:gcc-v16.2-ppc
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Mark git directory as safe
+        run: git config --global --add safe.directory '*'
+
+      - name: Check AmigaOS 4 compiler
+        run: |
+          command -v ppc-amigaos-gcc
+          ppc-amigaos-gcc -dumpmachine
+
+      - name: Build AmigaOS 4 PowerMgr binary and LHA archive
+        run: make amigaos4-lha CC=ppc-amigaos-gcc
+
+      - name: Upload AmigaOS 4 CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: amigaos4-powermanagement-build
+          path: |
+            build/PowerMgr
+            build/powermgr.lha
+          if-no-files-found: error

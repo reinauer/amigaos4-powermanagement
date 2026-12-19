@@ -1,0 +1,111 @@
+name: Publish Aminet release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v* tag to upload to Aminet
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
+
+jobs:
+  build-amigaos4:
+    name: Build AmigaOS 4 Aminet upload
+    runs-on: ubuntu-latest
+    container: stefanreinauer/amiga-gcc:gcc-v16.2-ppc
+
+    steps:
+      - name: Validate release tag
+        run: |
+          case "${RELEASE_TAG}" in
+            v*) ;;
+            *)
+              echo "Release tag must start with v: ${RELEASE_TAG}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_REF }}
+          fetch-depth: 0
+
+      - name: Mark git directory as safe
+        run: git config --global --add safe.directory '*'
+
+      - name: Check AmigaOS 4 compiler
+        run: |
+          command -v ppc-amigaos-gcc
+          ppc-amigaos-gcc -dumpmachine
+
+      - name: Build AmigaOS 4 archive
+        run: make amigaos4-lha CC=ppc-amigaos-gcc
+
+      - name: Prepare AmigaOS 4 Aminet upload files
+        run: |
+          set -eu
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          cp build/powermgr.lha dist/powermgr.lha
+          cp docs/PowerMgr_OS4.readme dist/powermgr.readme
+          sed -i \
+            -e "s/^Version:.*/Version:      ${version}/" \
+            dist/powermgr.readme
+
+      - name: Upload AmigaOS 4 Aminet artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aminet-os4-upload
+          path: |
+            dist/powermgr.lha
+            dist/powermgr.readme
+          if-no-files-found: error
+
+  publish:
+    name: Upload to Aminet
+    needs:
+      - build-amigaos4
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download AmigaOS 4 Aminet artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: aminet-os4-upload
+          path: dist/os4
+
+      - name: Check Aminet upload filenames
+        run: |
+          set -eu
+          archive="dist/os4/powermgr.lha"
+          readme="dist/os4/powermgr.readme"
+          archive_base="$(basename "${archive}" .lha)"
+          readme_base="$(basename "${readme}" .readme)"
+
+          if [ "${archive_base}" != "${readme_base}" ]; then
+            echo "Aminet readme basename mismatch:" >&2
+            echo "  archive: ${archive}" >&2
+            echo "  readme:  ${readme}" >&2
+            exit 1
+          fi
+
+      - name: Upload AmigaOS 4 package to Aminet
+        id: aminet-os4
+        uses: sidick/aminet-release-action@v1
+        with:
+          filename: dist/os4/powermgr.lha
+          readme: dist/os4/powermgr.readme
+          category: util/sys

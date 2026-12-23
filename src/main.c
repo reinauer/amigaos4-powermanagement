@@ -27,7 +27,7 @@
 #include <strings.h>
 
 static const char verstag[] __attribute__((used)) =
-    "$VER: PowerMgr 1.0 (19.4.2026) AmigaOS 4 PowerPC G4 Power Management";
+    "$VER: PowerMgr 1.1 (23.12.2026) AmigaOS 4 PowerPC G4 Power Management";
 static const char stack_cookie[] __attribute__((used)) = "$STACK: 65536";
 
 #define ARGS_TEMPLATE \
@@ -84,15 +84,41 @@ static void format_temp_x4(int32_t x4, char *buf, size_t sz)
     snprintf(buf, sz, "%s%ld.%02ld C", neg ? "-" : "", (long)whole, (long)frac);
 }
 
-static void print_temp_line(const pm_temp_reading_t *t)
+static void print_temp_line(const pm_temp_reading_t *t, pm_machine_t machine)
 {
     if (!t || !t->valid) {
-        printf("MAX6642: not detected\n");
+        if (machine == PM_MACHINE_POWERBOOK)
+            printf("ADT7467: not detected\n");
+        else if (machine != PM_MACHINE_MACMINI)
+            printf("none (unknown Mac: not probed)\n");
+        else
+            printf("MAX6642: not detected\n");
         return;
     }
     char loc_s[24], rem_s[24];
     format_temp_x4(t->local_c_x4, loc_s, sizeof(loc_s));
     format_temp_x4(t->remote_c_x4, rem_s, sizeof(rem_s));
+
+    if (t->chip == PM_CHIP_ADT7467) {
+        char rem2_s[24], aux_s[24];
+        printf("ADT7467 Remote 1: %s | Local: %s", rem_s, loc_s);
+        if (t->has_remote2) {
+            format_temp_x4(t->remote2_c_x4, rem2_s, sizeof(rem2_s));
+            printf(" | Remote 2: %s", rem2_s);
+        }
+        if (t->has_fan) {
+            if (t->fan_rpm)
+                printf(" | Fan: %lu rpm", (unsigned long)t->fan_rpm);
+            else
+                printf(" | Fan: stopped");
+        }
+        if (t->has_aux) {
+            format_temp_x4(t->aux_c_x4, aux_s, sizeof(aux_s));
+            printf(" | LM75: %s", aux_s);
+        }
+        printf("\n");
+        return;
+    }
 
     const char *alarm = "OK";
     if ((t->status & MAX6642_STAT_LHIGH) && (t->status & MAX6642_STAT_RHIGH))
@@ -122,12 +148,14 @@ static void print_full_status(const pm_ipc_msg_t *s, int daemon_running)
     if (s->caps.uninorth_rev)
         printf(", UniNorth/Intrepid 0x%02lx", (unsigned long)s->caps.uninorth_rev);
     printf("\n");
+    printf("  Machine  : %s\n", pm_machine_str((pm_machine_t)s->machine));
 
     if (base_mhz > 0) {
-        printf("  Clock    : %lu MHz (base %lu MHz, DFS2=%s, mode=%s)\n",
+        printf("  Clock    : %lu MHz (base %lu MHz, DFS2=%s, mode=%s%s)\n",
                (unsigned long)eff_mhz, (unsigned long)base_mhz,
                (s->hid1 & PM_HID1_DFS2) ? "HALF" : "FULL",
-               pm_speed_mode_str(s->cfg.speed_mode));
+               pm_speed_mode_str(s->cfg.speed_mode),
+               s->caps.dfs2_locked ? ", half clock kept as the firmware set it" : "");
     } else {
         printf("  Clock    : DFS2=%s (mode=%s)\n",
                (s->hid1 & PM_HID1_DFS2) ? "HALF" : "FULL",
@@ -159,7 +187,7 @@ static void print_full_status(const pm_ipc_msg_t *s, int daemon_running)
                (unsigned long)s->uptime_secs);
     }
     printf("  Sensors  : ");
-    print_temp_line(&s->temp);
+    print_temp_line(&s->temp, (pm_machine_t)s->machine);
 }
 
 static int parse_on_off(const char *s, uint8_t *out)
@@ -246,6 +274,7 @@ static void fill_snapshot(pm_ipc_msg_t *out,
     out->total_naps    = total_naps;
     out->uptime_secs   = uptime_secs;
     out->interval_secs = interval_secs;
+    out->machine       = (uint32_t)pm_machine();
 }
 
 static void query_cpu_clocks(uint64_t *cpu_hz, uint64_t *tb_hz)
@@ -257,6 +286,14 @@ static void query_cpu_clocks(uint64_t *cpu_hz, uint64_t *tb_hz)
         TAG_DONE);
     *cpu_hz = (uint64_t)c;
     *tb_hz  = (tb >= 1000000ull) ? (uint64_t)tb : 41600000ull;
+}
+
+/* pm_sensor_init() must have run: it finds the machine */
+static void lock_dfs2_if_needed(pm_cpu_caps_t *caps, uint32_t boot_hid1)
+{
+    if (caps->can_dfs2 && pm_machine() != PM_MACHINE_MACMINI &&
+        (boot_hid1 & PM_HID1_DFS2))
+        caps->dfs2_locked = 1;
 }
 
 static int run_daemon(const pm_policy_cfg_t *init_cfg, uint32_t interval_secs, int quiet)
@@ -278,6 +315,7 @@ static int run_daemon(const pm_policy_cfg_t *init_cfg, uint32_t interval_secs, i
     has_sensor = pm_sensor_init(tb_hz);
     if (has_sensor)
         pm_sensor_read(&temp);
+    lock_dfs2_if_needed(&caps, orig_regs.hid1);
 
     /* Ensure single instance and publish IPC port */
     struct MsgPort *ipc_port = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);
@@ -355,12 +393,12 @@ static int run_daemon(const pm_policy_cfg_t *init_cfg, uint32_t interval_secs, i
     }
 
     if (!quiet) {
-        printf("PowerMgr 1.0 started (%s, %lu MHz, NAP=%s, DFS2=%s, MAX6642=%s)\n",
-               pm_cpu_name(orig_regs.pvr),
+        printf("PowerMgr 1.1 started (%s, %s, %lu MHz, NAP=%s, DFS2=%s, sensor=%s)\n",
+               pm_machine_str(pm_machine()), pm_cpu_name(orig_regs.pvr),
                (unsigned long)(cpu_hz / 1000000ull),
                (idle_spawned && cfg.nap_requested) ? "ON" : "OFF",
                caps.can_dfs2 ? pm_speed_mode_str(cfg.speed_mode) : "N/A",
-               has_sensor ? "OK" : "none");
+               !has_sensor ? "none" : pm_machine() == PM_MACHINE_POWERBOOK ? "ADT7467" : "MAX6642");
         fflush(stdout);
     }
 
@@ -683,7 +721,7 @@ int main(int argc, char **argv)
         memset(&m, 0, sizeof(m));
         m.cmd = PM_CMD_STATUS;
         if (send_ipc_cmd(&m)) {
-            print_temp_line(&m.temp);
+            print_temp_line(&m.temp, (pm_machine_t)m.machine);
             return RETURN_OK;
         }
         uint64_t cpu_hz = 0, tb_hz = 0;
@@ -692,7 +730,7 @@ int main(int argc, char **argv)
         memset(&t, 0, sizeof(t));
         if (pm_sensor_init(tb_hz))
             pm_sensor_read(&t);
-        print_temp_line(&t);
+        print_temp_line(&t, pm_machine());
         return t.valid ? RETURN_OK : RETURN_WARN;
     }
 
@@ -717,6 +755,7 @@ int main(int argc, char **argv)
         memset(&t, 0, sizeof(t));
         if (pm_sensor_init(tb_hz))
             pm_sensor_read(&t);
+        lock_dfs2_if_needed(&caps, regs.hid1);
         fill_snapshot(&m, &caps, &cfg, &st, &t, cpu_hz, tb_hz, 0, 0, 0, 0, interval_secs);
         print_full_status(&m, 0);
         return RETURN_OK;

@@ -15,6 +15,7 @@ void pm_detect_cpu_caps(uint32_t pvr, uint32_t uninorth_rev, pm_cpu_caps_t *caps
     caps->can_dfs2 = 0;
     caps->can_ictc = 0;
     caps->is_7447a = 0;
+    caps->dfs2_locked = 0;
 
     switch (ver) {
     case PVR_VER_7447A:
@@ -115,6 +116,34 @@ void pm_policy_init_state(pm_policy_state_t *st)
     st->idle_streak = 0;
 }
 
+int32_t pm_temp_max_x4(const pm_temp_reading_t *t)
+{
+    int32_t m = (t->local_c_x4 >= t->remote_c_x4) ? t->local_c_x4 : t->remote_c_x4;
+    if (t->has_remote2 && t->remote2_c_x4 > m)
+        m = t->remote2_c_x4;
+    if (t->has_aux && t->aux_c_x4 > m)
+        m = t->aux_c_x4;
+    return m;
+}
+
+int32_t pm_decode_adt7467_x4(uint8_t v, int twos_complement)
+{
+    int32_t c = twos_complement ? (int32_t)(int8_t)v : (int32_t)v - 64;
+    return c * 4;
+}
+
+int32_t pm_decode_lm75_x4(uint8_t msb, uint8_t lsb)
+{
+    return (int32_t)(int8_t)msb * 4 + ((lsb & 0x80u) ? 2 : 0);
+}
+
+uint32_t pm_adt7467_rpm(uint16_t count)
+{
+    if (count == 0 || count == 0xffffu)
+        return 0;
+    return 5400000u / count;
+}
+
 void pm_policy_step(const pm_cpu_caps_t *caps,
                     const pm_policy_cfg_t *cfg,
                     const pm_temp_reading_t *temp,
@@ -134,8 +163,7 @@ void pm_policy_step(const pm_cpu_caps_t *caps,
 
     /* 1. Update thermal watchdog state with hysteresis */
     if (temp && temp->valid) {
-        max_c_x4 = (temp->local_c_x4 >= temp->remote_c_x4)
-                   ? temp->local_c_x4 : temp->remote_c_x4;
+        max_c_x4 = pm_temp_max_x4(temp);
 
         switch (st->therm_state) {
         case PM_THERM_NORMAL:
@@ -172,7 +200,10 @@ void pm_policy_step(const pm_cpu_caps_t *caps,
     /* 3. Choose DFS2 state */
     uint8_t want_dfs2 = 0;
     if (caps->can_dfs2) {
-        if (st->therm_state >= PM_THERM_WARM) {
+        if (caps->dfs2_locked) {
+            /* Never above the clock the firmware chose (see pm_policy.h) */
+            want_dfs2 = 1;
+        } else if (st->therm_state >= PM_THERM_WARM) {
             /* Thermal protection overrides AUTO and HIGH */
             want_dfs2 = 1;
         } else {

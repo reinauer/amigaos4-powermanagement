@@ -22,6 +22,29 @@ On a Mac mini G4 running AmigaOS 4.1 FE:
   - Above `CRIT` (default `75 °C`, 4 °C hysteresis): forces `DFS2` half-clock and engages `ICTC` instruction-cache throttling (`FI=16`, escalating to `FI=32` at `CRIT+5 °C`) to prevent thermal shutdown.
 - **Safe Hardware Guards & Clean Exit**: Verifies CPU `PVR`, checks UniNorth/Intrepid revision (`> 3`) via DBAT-safe probing, verifies Apple PCI vendor `0x106b` + MAX6642 manufacturer ID `0x4D`, and restores original `HID0`, `HID1`, and `ICTC` registers cleanly on `PowerMgr QUIT` or `Ctrl-C`.
 
+## PowerBook G4
+
+`PowerMgr` tells the Mac mini from a PowerBook/iBook G4 by the graphics
+chip's PCI ID (Radeon 9200 `1002:5962` = Mac mini; Mobility Radeon
+`1002:4E50`–`4E56`, `5C61`, `5C63`, `4C66` = PowerBook/iBook). On a PowerBook:
+
+- **No PMU I²C.** The MAX6642 probe is a Mac mini thing; on a PowerBook5,7
+  it (or the clock change below) froze the machine at boot.
+- **Sensors on the Uni-N I²C cell** (`0xF8001000`, bus 1), read only: an
+  Analog Devices **ADT7467** at `0x5C` (Company ID `0x41`, Device ID `0x68`;
+  remote 1, local, remote 2, and fan 1's tachometer) and an **LM75-type**
+  sensor at `0x92`. The ADT7467 keeps running the fan as the firmware set
+  it up. The thermal watchdog uses the hottest reading.
+- **Half clock kept.** The PowerBook boots with `DFS2` on (e.g. 833 of
+  1666 MHz on the 5,7) at a lower core voltage that only the firmware/PMU
+  raises, so `PowerMgr` never clears `DFS2` that the firmware set, whatever
+  `SPEED` says. It can still go to half clock on its own if it started at full.
+- **NAP** works as on the Mac mini (PowerBook5,7: ~98 % idle, ~300 naps/s).
+
+```
+Sensors  : ADT7467 Remote 1: 49.00 C | Local: 50.00 C | Remote 2: 46.00 C | Fan: stopped | LM75: 36.00 C
+```
+
 ## Measured Cooling on Mac mini G4 (1.33 GHz MPC7447A, AmigaOS 4.1 FE Update 3)
 
 | State | MAX6642 Local (`0x00`, lim 70 °C) | MAX6642 Remote (`0x01`, lim 120 °C) | Alarm |

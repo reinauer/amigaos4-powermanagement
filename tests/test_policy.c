@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "../src/pm_policy.h"
+#include "../src/pm_machine.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -145,9 +146,69 @@ static void test_policy_auto_and_hysteresis(void)
     assert(act.want_ictc_en == 0);
 }
 
+static void test_dfs2_locked(void)
+{
+    pm_cpu_caps_t c;
+    pm_policy_cfg_t cfg;
+    pm_policy_state_t st;
+    pm_policy_action_t act;
+    pm_temp_reading_t t;
+
+    pm_detect_cpu_caps(0x80030102u, 0x00d2u, &c); /* PowerBook5,7 */
+    assert(c.dfs2_locked == 0);
+    c.dfs2_locked = 1;
+    pm_policy_default_cfg(&cfg);
+    pm_policy_init_state(&st);
+    memset(&t, 0, sizeof(t));
+    cfg.speed_mode = PM_SPEED_HIGH;
+    pm_policy_step(&c, &cfg, &t, 0, &st, &act);
+    assert(act.want_dfs2 == 1);
+    cfg.speed_mode = PM_SPEED_AUTO;
+    pm_policy_step(&c, &cfg, &t, 0, &st, &act);
+    assert(act.want_dfs2 == 1);
+}
+
+static void test_powerbook_sensors(void)
+{
+    pm_temp_reading_t t;
+
+    /* PowerBook5,7: 0x31 0x32 0x2e two's complement = 49, 50, 46 C */
+    assert(pm_decode_adt7467_x4(0x31, 1) == 49 * 4);
+    assert(pm_decode_adt7467_x4(0xf6, 1) == -10 * 4);
+    assert(pm_decode_adt7467_x4(0x71, 0) == 49 * 4);
+    assert(pm_decode_lm75_x4(0x24, 0x00) == 36 * 4);
+    assert(pm_decode_lm75_x4(0x24, 0x80) == 36 * 4 + 2);
+    assert(pm_adt7467_rpm(0xffff) == 0);
+    assert(pm_adt7467_rpm(2700) == 2000);
+
+    memset(&t, 0, sizeof(t));
+    t.valid = 1;
+    t.local_c_x4 = 50 * 4;
+    t.remote_c_x4 = 49 * 4;
+    assert(pm_temp_max_x4(&t) == 50 * 4);
+    t.has_remote2 = 1;
+    t.remote2_c_x4 = 70 * 4;
+    assert(pm_temp_max_x4(&t) == 70 * 4);
+    t.has_aux = 1;
+    t.aux_c_x4 = 80 * 4;
+    assert(pm_temp_max_x4(&t) == 80 * 4);
+}
+
+static void test_machine(void)
+{
+    assert(pm_machine_from_gpu(0x1002, 0x5962) == PM_MACHINE_MACMINI);   /* Mac mini G4 */
+    assert(pm_machine_from_gpu(0x1002, 0x4e50) == PM_MACHINE_POWERBOOK); /* PowerBook5,4..5,7 */
+    assert(pm_machine_from_gpu(0x1002, 0x5c63) == PM_MACHINE_POWERBOOK); /* iBook G4 */
+    assert(pm_machine_from_gpu(0x1002, 0x5960) == PM_MACHINE_UNKNOWN);
+    assert(pm_machine_from_gpu(0x10de, 0x5962) == PM_MACHINE_UNKNOWN);
+}
+
 int main(void)
 {
     test_cpu_caps();
+    test_machine();
+    test_dfs2_locked();
+    test_powerbook_sensors();
     test_max6642_decode();
     test_register_helpers();
     test_policy_auto_and_hysteresis();

@@ -8,6 +8,8 @@
  */
 #include "pm_i2c.h"
 #include "pm_cpu.h"
+#include "pm_machine.h"
+#include "pm_uni2c.h"
 
 #include <exec/exec.h>
 #include <expansion/pci.h>
@@ -64,6 +66,7 @@ static int g_sensor_present  = 0;
 static uint8 g_cached_llim   = 70;
 static uint8 g_cached_rlim   = 120;
 static uint8 g_cached_cfg    = 0;
+static pm_machine_t g_machine = PM_MACHINE_UNKNOWN;
 
 static inline uint8 via_r(uint32 off)
 {
@@ -210,6 +213,36 @@ static int pmu_i2c_read_reg(uint8 bus, uint8 addr8, uint8 reg, uint8 *out_val)
     return 0;
 }
 
+/* The graphics chip tells the Mac mini from a PowerBook (pm_machine.c) */
+static pm_machine_t detect_machine(void)
+{
+    struct Library *eb = IExec->OpenLibrary("expansion.library", 50);
+    struct PCIIFace *ipci = eb ? (struct PCIIFace *)IExec->GetInterface(eb, "pci", 1, NULL) : NULL;
+    pm_machine_t m = PM_MACHINE_UNKNOWN;
+
+    if (ipci) {
+        for (int i = 0; i < 4 && m == PM_MACHINE_UNKNOWN; i++) {
+            struct PCIDevice *d = ipci->FindDeviceTags(
+                FDT_VendorID, 0x1002,
+                FDT_Index, i,
+                TAG_DONE);
+            if (!d)
+                break;
+            m = pm_machine_from_gpu(0x1002, d->ReadConfigWord(PCI_DEVICE_ID));
+            ipci->FreeDevice(d);
+        }
+        IExec->DropInterface((struct Interface *)ipci);
+    }
+    if (eb)
+        IExec->CloseLibrary(eb);
+    return m;
+}
+
+pm_machine_t pm_machine(void)
+{
+    return g_machine;
+}
+
 static int find_apple_via(void)
 {
     struct Library *eb = IExec->OpenLibrary("expansion.library", 50);
@@ -239,6 +272,8 @@ static int find_apple_via(void)
     if (eb)
         IExec->CloseLibrary(eb);
 
+    g_machine = detect_machine();
+
     if (!found_apple)
         return 0;
 
@@ -246,6 +281,80 @@ static int find_apple_via(void)
         base = MACIO_PHYS;
 
     g_via = (volatile uint8 *)(base + VIA_OFF);
+    return 1;
+}
+
+/*
+ * PowerBook G4 (seen on the PowerBook5,7): Uni-N I2C bus 1 holds an
+ * Analog Devices ADT7467 fan controller at 0x5C (Company ID register
+ * 0x3E = 0x41, Device ID 0x3D = 0x68; temperatures: 0x25 remote 1,
+ * 0x26 local, 0x27 remote 2; tach 1: 0x28 low byte first, then 0x29;
+ * Config 5 0x7C bit 0 = two's complement) and an LM75-type sensor at
+ * 0x92 (register 0: temperature MSB, LSB). Only read, never written:
+ * the ADT7467 keeps running the fan as the firmware set it up.
+ */
+#define PB_I2C_BUS              1
+#define ADT7467_ADDR8           0x5cu
+#define ADT7467_REG_REMOTE1     0x25u
+#define ADT7467_REG_LOCAL       0x26u
+#define ADT7467_REG_REMOTE2     0x27u
+#define ADT7467_REG_TACH1_LO    0x28u
+#define ADT7467_REG_TACH1_HI    0x29u
+#define ADT7467_REG_DEVICE_ID   0x3du
+#define ADT7467_REG_COMPANY_ID  0x3eu
+#define ADT7467_REG_CONFIG5     0x7cu
+#define ADT7467_DEVICE_ID       0x68u
+#define ADI_COMPANY_ID          0x41u
+#define ADT_TEMP_FAULT          0x80u   /* open or shorted diode */
+#define LM75_ADDR8              0x92u
+
+static int g_adt_twos = 1;
+static int g_has_lm75 = 0;
+
+static int pb_sensor_init(void)
+{
+    uint8 id[2] = { 0, 0 }, cfg5 = 1, t[2];
+
+    pm_uni2c_init(g_tb_per_ms);
+    /* one register per transfer: the ADT7467 does not step to the next */
+    if (!pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_DEVICE_ID, &id[0], 1) ||
+        !pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_COMPANY_ID, &id[1], 1) ||
+        id[0] != ADT7467_DEVICE_ID || id[1] != ADI_COMPANY_ID)
+        return 0;
+    if (pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_CONFIG5, &cfg5, 1))
+        g_adt_twos = cfg5 & 1u;
+    g_has_lm75 = pm_uni2c_read(PB_I2C_BUS, LM75_ADDR8, 0, t, 2);
+    g_sensor_present = 2;
+    return 1;
+}
+
+static int pb_sensor_read(pm_temp_reading_t *out)
+{
+    uint8 v[3], lo = 0xff, hi = 0xff, t[2];
+
+    for (int i = 0; i < 3; i++)
+        if (!pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_REMOTE1 + i, &v[i], 1))
+            return 0;
+    out->chip        = PM_CHIP_ADT7467;
+    out->mfg_id      = ADI_COMPANY_ID;
+    out->local_c_x4  = pm_decode_adt7467_x4(v[1], g_adt_twos);
+    out->remote_c_x4 = v[0] == ADT_TEMP_FAULT ? out->local_c_x4
+                                               : pm_decode_adt7467_x4(v[0], g_adt_twos);
+    if (v[2] != ADT_TEMP_FAULT) {
+        out->has_remote2  = 1;
+        out->remote2_c_x4 = pm_decode_adt7467_x4(v[2], g_adt_twos);
+    }
+    /* the low byte first: that latches the high byte */
+    if (pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_TACH1_LO, &lo, 1) &&
+        pm_uni2c_read(PB_I2C_BUS, ADT7467_ADDR8, ADT7467_REG_TACH1_HI, &hi, 1)) {
+        out->has_fan = 1;
+        out->fan_rpm = pm_adt7467_rpm((uint16)((hi << 8) | lo));
+    }
+    if (g_has_lm75 && pm_uni2c_read(PB_I2C_BUS, LM75_ADDR8, 0, t, 2)) {
+        out->has_aux  = 1;
+        out->aux_c_x4 = pm_decode_lm75_x4(t[0], t[1]);
+    }
+    out->valid = 1;
     return 1;
 }
 
@@ -260,6 +369,17 @@ int pm_sensor_init(uint64_t tb_hz)
 
     g_sensor_present = 0;
     if (!find_apple_via())
+        return 0;
+
+    /*
+     * The MAX6642 at PMU I2C bus 1, 0x90 is a Mac mini part. A PowerBook's
+     * PMU has its own I2C layout and no MAX6642 there; the probe froze a
+     * PowerBook5,7 at boot. Talk to the PMU's I2C only on a Mac mini; a
+     * PowerBook's thermal chips are on the Uni-N I2C cell instead.
+     */
+    if (g_machine == PM_MACHINE_POWERBOOK)
+        return pb_sensor_init();
+    if (g_machine != PM_MACHINE_MACMINI)
         return 0;
 
     if (pmu_i2c_read_reg(MAX6642_BUS, MAX6642_ADDR8, MAX6642_REG_MFG_ID, &mfg) &&
@@ -280,6 +400,8 @@ int pm_sensor_read(pm_temp_reading_t *out)
     memset(out, 0, sizeof(*out));
     if (!g_sensor_present)
         return 0;
+    if (g_sensor_present == 2)
+        return pb_sensor_read(out);
 
     if (!pmu_i2c_read_reg(MAX6642_BUS, MAX6642_ADDR8, MAX6642_REG_LOCAL, &loc) ||
         !pmu_i2c_read_reg(MAX6642_BUS, MAX6642_ADDR8, MAX6642_REG_REMOTE, &rem) ||
@@ -290,6 +412,7 @@ int pm_sensor_read(pm_temp_reading_t *out)
     }
 
     out->valid          = 1;
+    out->chip           = PM_CHIP_MAX6642;
     out->mfg_id         = MAX6642_MFG_MAXIM;
     out->status         = stat;
     out->config         = g_cached_cfg;

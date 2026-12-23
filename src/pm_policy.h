@@ -58,6 +58,13 @@ typedef struct {
     uint8_t  can_dfs2;
     uint8_t  can_ictc;
     uint8_t  is_7447a;
+    /*
+     * Keep DFS2 (half clock) on: set when the firmware left it on and this
+     * is not a Mac mini. A PowerBook boots at half clock on a lower core
+     * voltage; only the firmware/PMU raises the voltage that full clock
+     * needs, so clearing DFS2 there can hang the CPU.
+     */
+    uint8_t  dfs2_locked;
 } pm_cpu_caps_t;
 
 /* Decoded MAX6642 sensor snapshot (temperatures in quarter-degrees C, e.g. 72.75C = 291) */
@@ -70,7 +77,35 @@ typedef struct {
     uint8_t  remote_limit_c;
     int32_t  local_c_x4;
     int32_t  remote_c_x4;
+    /* PowerBook G4: ADT7467 (local, remote 1 -> remote_c_x4, remote 2), an
+       LM75-type sensor and the fan's tachometer (pm_i2c.c) */
+    uint8_t  chip;          /* pm_sensor_chip_t */
+    uint8_t  has_remote2;
+    uint8_t  has_aux;
+    uint8_t  has_fan;
+    int32_t  remote2_c_x4;
+    int32_t  aux_c_x4;
+    uint32_t fan_rpm;       /* 0 = stopped */
 } pm_temp_reading_t;
+
+typedef enum {
+    PM_CHIP_NONE    = 0,
+    PM_CHIP_MAX6642 = 1,
+    PM_CHIP_ADT7467 = 2
+} pm_sensor_chip_t;
+
+/* Hottest of the valid readings, in quarter-degrees C */
+int32_t pm_temp_max_x4(const pm_temp_reading_t *t);
+
+/* ADT7467 temperature byte (two's complement, or offset 64 when Config 5
+   bit 0 is clear) to quarter-degrees C */
+int32_t pm_decode_adt7467_x4(uint8_t v, int twos_complement);
+
+/* LM75 temperature register (MSB, LSB; 0.5 C in LSB bit 7) to quarter-degrees C */
+int32_t pm_decode_lm75_x4(uint8_t msb, uint8_t lsb);
+
+/* ADT7467 tachometer count (90 kHz clock, 2 pulses/rev) to RPM; 0 = stopped */
+uint32_t pm_adt7467_rpm(uint16_t count);
 
 /* Policy configuration */
 typedef struct {

@@ -55,6 +55,7 @@ typedef struct {
     uint64_t         total_naps;
     uint32_t         uptime_secs;
     uint32_t         interval_secs;
+    uint32_t         machine;       /* pm_machine_t */
 } pm_ipc_msg_t;
 
 #endif /* PM_IPC_H */

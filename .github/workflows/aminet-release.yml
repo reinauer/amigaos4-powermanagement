@@ -36,7 +36,7 @@ jobs:
           esac
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
@@ -64,7 +64,7 @@ jobs:
             dist/powermgr.readme
 
       - name: Upload AmigaOS 4 Aminet artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aminet-os4-upload
           path: |
@@ -82,7 +82,7 @@ jobs:
 
     steps:
       - name: Download AmigaOS 4 Aminet artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: aminet-os4-upload
           path: dist/os4

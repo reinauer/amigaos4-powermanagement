@@ -36,7 +36,7 @@ jobs:
           esac
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ env.RELEASE_REF }}
@@ -60,7 +60,7 @@ jobs:
           cp build/powermgr.lha dist/powermgr.lha
 
       - name: Upload AmigaOS 4 release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amigaos4-release-artifacts
           path: |
@@ -81,10 +81,10 @@ jobs:
 
     steps:
       - name: Checkout publishing tools
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download AmigaOS 4 release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: amigaos4-release-artifacts
           path: artifacts/amigaos4
@@ -106,13 +106,13 @@ jobs:
 
     steps:
       - name: Download AmigaOS 4 build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: amigaos4-release-artifacts
           path: artifacts/amigaos4
 
       - name: Create draft release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: amigaos4-powermanagement ${{ env.RELEASE_TAG }}
